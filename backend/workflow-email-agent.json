@@ -1,0 +1,81 @@
+{
+  "name": "Email Agent - Read Today",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "Webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "webhookId": "email-agent",
+      "options": {}
+    },
+    {
+      "parameters": {
+        "url": "http://localhost:3001/tokens/{{$json[\"userId\"]}}",
+        "options": {
+          "headers": {
+            "x-api-key": "very-secret-key"
+          }
+        }
+      },
+      "name": "Get Token",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [500, 300]
+    },
+    {
+      "parameters": {
+        "functionCode": "const date = new Date();\ndate.setHours(0,0,0,0);\nconst ts = Math.floor(date.getTime()/1000);\nreturn [{json:{ query: `after:${ts}` }}];"
+      },
+      "name": "Build Query",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [750, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://gmail.googleapis.com/gmail/v1/users/me/messages?q={{$json[\"query\"]}}&maxResults=5",
+        "options": {
+          "headers": {
+            "Authorization": "Bearer {{$node[\"Get Token\"].json[\"accessToken\"]}}"
+          }
+        }
+      },
+      "name": "List Messages",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 1,
+      "position": [1000, 300]
+    },
+    {
+      "parameters": {
+        "functionCode": "const data = $json;\nif(!data.messages) return [{json:{reply:'No new emails today'}}];\nconst msgs = data.messages.map((m,i)=>`#${i+1} ID: ${m.id}`).join(\"\\n\");\nreturn [{json:{reply:`Found ${data.messages.length} emails today:\\n${msgs}`}}];"
+      },
+      "name": "Summarize",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [1250, 300]
+    },
+    {
+      "parameters": {
+        "responseMode": "onReceived",
+        "options": {},
+        "responseData": "={{$json}}"
+      },
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1500, 300]
+    }
+  ],
+  "connections": {
+    "Webhook": { "main": [[{ "node": "Get Token", "type": "main", "index": 0 }]] },
+    "Get Token": { "main": [[{ "node": "Build Query", "type": "main", "index": 0 }]] },
+    "Build Query": { "main": [[{ "node": "List Messages", "type": "main", "index": 0 }]] },
+    "List Messages": { "main": [[{ "node": "Summarize", "type": "main", "index": 0 }]] },
+    "Summarize": { "main": [[{ "node": "Respond", "type": "main", "index": 0 }]] }
+  },
+  "active": true,
+  "settings": {}
+}

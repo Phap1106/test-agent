@@ -1,0 +1,119 @@
+{
+  "name": "Email Reader Agent (Webhook)",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "email-agent",
+        "responseMode": "lastNode",
+        "options": {
+          "allowedMethods": ["POST"]
+        }
+      },
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [220, 300],
+      "webhookId": "email-agent"
+    },
+    {
+      "parameters": {
+        "keepOnlySet": true,
+        "values": {
+          "string": [
+            { "name": "userId", "value": "={{$json.body.userId}}"},
+            { "name": "message", "value": "={{$json.body.message || ''}}"}
+          ]
+        }
+      },
+      "name": "Extract Body",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 2,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "url": "REPLACE_BACKEND/tokens/{{$json[\"userId\"]}}",
+        "options": {
+          "headerParametersUi": {
+            "parameter": [
+              { "name": "x-api-key", "value": "REPLACE_API_KEY" }
+            ]
+          }
+        }
+      },
+      "name": "Get Token",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 5,
+      "position": [660, 300]
+    },
+    {
+      "parameters": {
+        "model": "openAiGpt4oMini",
+        "systemMessage": "# Role\\nBạn là trợ lý Gmail. Chỉ dùng tool để lấy email và trả danh sách ngắn gọn (người gửi, chủ đề, thời gian, link). Trả lời bằng tiếng Việt.\\n\\n# Tools\\n- get_today_emails(q=\"newer_than:1d\", max=10)\\n- get_unread_emails(q=\"is:unread newer_than:7d\", max=10)\\n- search_emails(q=\"<truy vấn Gmail>\", max=10)\\n\\n# Notes\\nNếu người dùng không nói rõ → ưu tiên hôm nay.",
+        "input": "={{$json.message}}",
+        "tools": [
+          {
+            "toolType": "workflow",
+            "name": "get_today_emails",
+            "workflowId": "REPLACE_GMAIL_TOOL_WORKFLOW_ID",
+            "input": {
+              "accessToken": "={{$node[\"Get Token\"].json[\"accessToken\"]}}",
+              "q": "newer_than:1d",
+              "max": 10
+            }
+          },
+          {
+            "toolType": "workflow",
+            "name": "get_unread_emails",
+            "workflowId": "REPLACE_GMAIL_TOOL_WORKFLOW_ID",
+            "input": {
+              "accessToken": "={{$node[\"Get Token\"].json[\"accessToken\"]}}",
+              "q": "is:unread newer_than:7d",
+              "max": 10
+            }
+          },
+          {
+            "toolType": "workflow",
+            "name": "search_emails",
+            "workflowId": "REPLACE_GMAIL_TOOL_WORKFLOW_ID",
+            "input": {
+              "accessToken": "={{$node[\"Get Token\"].json[\"accessToken\"]}}",
+              "q": "={{$json.message}}",
+              "max": 10
+            }
+          }
+        ]
+      },
+      "name": "Email Agent",
+      "type": "n8n-nodes-base.aiAgent",
+      "typeVersion": 1,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "responseBody": "={{ { ok: true, answer: $json.output } }}"
+      },
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1140, 300]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [[{ "node": "Extract Body", "type": "main", "index": 0 }]]
+    },
+    "Extract Body": {
+      "main": [[{ "node": "Get Token", "type": "main", "index": 0 }]]
+    },
+    "Get Token": {
+      "main": [[{ "node": "Email Agent", "type": "main", "index": 0 }]]
+    },
+    "Email Agent": {
+      "main": [[{ "node": "Respond", "type": "main", "index": 0 }]]
+    }
+  },
+  "pinData": {},
+  "active": true,
+  "settings": {}
+}

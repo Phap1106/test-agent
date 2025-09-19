@@ -1,12 +1,13 @@
 import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { PrismaModule } from '../prisma/prisma.module';
 import { TokensService } from './tokens.service';
 import { TokensController } from './tokens.controller';
-import { TypeOrmModule } from '@nestjs/typeorm';
-import { UserToken } from '../entities/user-token.entity';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([UserToken])],
+  imports: [ConfigModule, PrismaModule],
   providers: [TokensService],
   controllers: [TokensController],
+  exports: [TokensService],
 })
 export class TokensModule {}

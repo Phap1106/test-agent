@@ -1,16 +1,12 @@
-import { Controller, Get, Param, Headers } from '@nestjs/common';
+import { Controller, Get, Param } from '@nestjs/common';
 import { TokensService } from './tokens.service';
-import { ConfigService } from '@nestjs/config';
 
 @Controller('tokens')
 export class TokensController {
-  constructor(private tokensService: TokensService, private config: ConfigService) {}
+  constructor(private readonly svc: TokensService) {}
 
   @Get(':userId')
-  async get(@Param('userId') userId: string, @Headers('x-api-key') apiKey: string) {
-    if (apiKey !== this.config.get('API_KEY_SECRET')) {
-      return { error: 'unauthorized' };
-    }
-    return this.tokensService.getAccessTokenForUser(userId);
+  getToken(@Param('userId') userId: string) {
+    return this.svc.getAccessTokenForUser(userId);
   }
 }

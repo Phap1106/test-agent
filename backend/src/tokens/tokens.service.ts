@@ -1,49 +1,62 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { google } from 'googleapis';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
-import { UserToken } from '../entities/user-token.entity';
 import { ConfigService } from '@nestjs/config';
+import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
 export class TokensService {
-  private oauth2Client: any;
-  constructor(
-    @InjectRepository(UserToken) private repo: Repository<UserToken>,
-    private config: ConfigService,
-  ) {
-    this.oauth2Client = new google.auth.OAuth2(
-      this.config.get('GOOGLE_CLIENT_ID'),
-      this.config.get('GOOGLE_CLIENT_SECRET'),
-      this.config.get('GOOGLE_REDIRECT_URI'),
+  private oauth2: any;
+
+  constructor(private cfg: ConfigService, private prisma: PrismaService) {
+    this.oauth2 = new google.auth.OAuth2(
+      this.cfg.get('GOOGLE_CLIENT_ID'),
+      this.cfg.get('GOOGLE_CLIENT_SECRET'),
+      this.cfg.get('GOOGLE_REDIRECT_URI'),
     );
   }
 
   async getAccessTokenForUser(userId: string) {
-    const row = await this.repo.findOne({ where: { userId } });
-    if (!row || !row.refreshToken) {
-      throw new Error('No token stored for this user');
+    const row = await this.prisma.userToken.findUnique({ where: { userId } });
+    if (!row) throw new NotFoundException('User token not found');
+
+    if (!row.refreshToken) {
+      // user chưa consent hoặc đã revoke -> yêu cầu reconnect
+      throw new UnauthorizedException('User not connected or refresh token missing, please connect again.');
     }
 
-    this.oauth2Client.setCredentials({ refresh_token: row.refreshToken });
+    try {
+      this.oauth2.setCredentials({ refresh_token: row.refreshToken });
+      const { token } = await this.oauth2.getAccessToken();
 
-    // getAccessToken có thể trả string | { token } | null
-    const res = await this.oauth2Client.getAccessToken();
-    let accessToken: string | null = null;
-    if (typeof res === 'string') accessToken = res;
-    else accessToken = (res as any)?.token ?? null;
+      // nếu email rỗng -> bổ sung từ Gmail profile
+      let email = row.email;
+      if (!email) {
+        try {
+          const gmail = google.gmail({ version: 'v1', auth: this.oauth2 });
+          const { data } = await gmail.users.getProfile({ userId: 'me' });
+          if (data.emailAddress) {
+            email = data.emailAddress!;
+            await this.prisma.userToken.update({
+              where: { userId },
+              data: { email },
+            });
+          }
+        } catch {}
+      }
 
-    if (!accessToken) {
-      // fallback explicit refresh cho version cũ
-      const r = await this.oauth2Client.refreshAccessToken();
-      accessToken = r.credentials.access_token ?? null;
-      row.expiryDate = (r.credentials.expiry_date as any) ?? row.expiryDate;
-      row.accessToken = accessToken;
-      await this.repo.save(row);
+      return { accessToken: token, email };
+    } catch (e: any) {
+      // invalid_grant thường do refresh_token hết hiệu lực → phải reconnect
+      if (String(e?.message).includes('invalid_grant')) {
+        await this.prisma.userToken.update({
+          where: { userId },
+          data: { refreshToken: null, accessToken: null, expiryDate: null },
+        });
+        throw new UnauthorizedException(
+          'Refresh token invalid. Please reconnect.',
+        );
+      }
+      throw e;
     }
-
-    if (!accessToken) throw new Error('Cannot obtain Google access token');
-
-    return { accessToken, email: row.email };
   }
 }

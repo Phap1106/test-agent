@@ -21,7 +21,7 @@
         "values": {
           "string": [
             { "name": "userId", "value": "={{$json.body.userId}}"},
-            { "name": "message", "value": "={{$json.body.message}}"}
+            { "name": "message", "value": "={{$json.body.message || ''}}"}
           ]
         }
       },
@@ -32,29 +32,30 @@
     },
     {
       "parameters": {
-        "url": "http://localhost:3001/tokens/{{$json[\"userId\"]}}",
+        "url": "REPLACE_BACKEND/tokens/{{$json[\"userId\"]}}",
         "options": {
           "headerParametersUi": {
             "parameter": [
-              { "name": "x-api-key", "value": "REPLACE_WITH_API_KEY_SECRET" }
+              { "name": "x-api-key", "value": "REPLACE_API_KEY" }
             ]
           }
         }
       },
       "name": "Get Token",
       "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4,
+      "typeVersion": 5,
       "position": [660, 300]
     },
     {
       "parameters": {
-        "model": "openAiGpt4oMini", 
-        "systemMessage": "# Role\\nBạn là trợ lý Gmail. Chỉ dùng tool để lấy email và trả danh sách ngắn gọn: người gửi, chủ đề, thời gian, link mở Gmail. Trả lời bằng tiếng Việt.\\n\\n# Tools\\n- get_today_emails(q=\"newer_than:1d\", max=10)\\n- get_unread_emails(q=\"is:unread newer_than:7d\", max=10)\\n- search_emails(q=\"<truy vấn Gmail>\", max=10)\\n\\n# Notes\\nNếu người dùng không nói rõ → ưu tiên hôm nay.",
+        "model": "openAiGpt4oMini",
+        "systemMessage": "# Role\\nBạn là trợ lý Gmail. Chỉ dùng tool để lấy email và trả danh sách ngắn gọn (người gửi, chủ đề, thời gian, link). Trả lời bằng tiếng Việt.\\n\\n# Tools\\n- get_today_emails(q=\"newer_than:1d\", max=10)\\n- get_unread_emails(q=\"is:unread newer_than:7d\", max=10)\\n- search_emails(q=\"<truy vấn Gmail>\", max=10)\\n\\n# Notes\\nNếu người dùng không nói rõ → ưu tiên hôm nay.",
+        "input": "={{$json.message}}",
         "tools": [
           {
             "toolType": "workflow",
             "name": "get_today_emails",
-            "workflowId": "REPLACE_WITH_GMAIL_TOOL_WORKFLOW_ID",
+            "workflowId": "REPLACE_GMAIL_TOOL_WORKFLOW_ID",
             "input": {
               "accessToken": "={{$node[\"Get Token\"].json[\"accessToken\"]}}",
               "q": "newer_than:1d",
@@ -64,7 +65,7 @@
           {
             "toolType": "workflow",
             "name": "get_unread_emails",
-            "workflowId": "REPLACE_WITH_GMAIL_TOOL_WORKFLOW_ID",
+            "workflowId": "REPLACE_GMAIL_TOOL_WORKFLOW_ID",
             "input": {
               "accessToken": "={{$node[\"Get Token\"].json[\"accessToken\"]}}",
               "q": "is:unread newer_than:7d",
@@ -74,15 +75,14 @@
           {
             "toolType": "workflow",
             "name": "search_emails",
-            "workflowId": "REPLACE_WITH_GMAIL_TOOL_WORKFLOW_ID",
+            "workflowId": "REPLACE_GMAIL_TOOL_WORKFLOW_ID",
             "input": {
               "accessToken": "={{$node[\"Get Token\"].json[\"accessToken\"]}}",
               "q": "={{$json.message}}",
               "max": 10
             }
           }
-        ],
-        "input": "={{$json.message}}"
+        ]
       },
       "name": "Email Agent",
       "type": "n8n-nodes-base.aiAgent",
@@ -91,8 +91,7 @@
     },
     {
       "parameters": {
-        "responseBody": "={{ { ok: true, answer: $json.output } }}",
-        "options": {}
+        "responseBody": "={{ { ok: true, answer: $json.output } }}"
       },
       "name": "Respond",
       "type": "n8n-nodes-base.respondToWebhook",

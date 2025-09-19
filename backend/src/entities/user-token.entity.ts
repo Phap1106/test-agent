@@ -9,7 +9,7 @@ export class UserToken {
   @Column({ type: 'varchar', length: 191, unique: true })
   userId: string;
 
-  // ✅ chỉ định type để tránh "Object"
+  //  chỉ định type để tránh "Object"
   @Column({ type: 'varchar', length: 320, nullable: true })
   email: string | null;
 

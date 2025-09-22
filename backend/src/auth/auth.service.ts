@@ -1,23 +1,32 @@
+//src/auth/auth.service.ts
 import { Injectable } from '@nestjs/common';
 import { google } from 'googleapis';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import * as jwt from 'jsonwebtoken';
 
+// ⚠️ Giữ thứ tự và dùng offline để lấy refresh_token
 const SCOPES = [
+  // OpenID (định danh người dùng)
   'openid',
   'email',
   'profile',
-  // Gmail
-  'https://www.googleapis.com/auth/gmail.readonly',
-  'https://www.googleapis.com/auth/gmail.send',
-  'https://www.googleapis.com/auth/gmail.modify',
-  // Drive
-  'https://www.googleapis.com/auth/drive.readonly',
-  'https://www.googleapis.com/auth/drive.metadata.readonly',
-  // Calendar
+
+  // Gmail (đọc, gửi, nháp, sửa nhãn/trạng thái)
+  'https://www.googleapis.com/auth/gmail.readonly', // đọc message, thread, label
+  'https://www.googleapis.com/auth/gmail.send',     // chỉ gửi
+  'https://www.googleapis.com/auth/gmail.compose',  // tạo/đọc/cập nhật/xoá draft + gửi
+  'https://www.googleapis.com/auth/gmail.modify',   // gắn nhãn, đánh dấu UNREAD/READ, move label
+
+  // Drive (tìm kiếm, đổi tên, chia sẻ)
+  'https://www.googleapis.com/auth/drive.readonly',        // đọc nội dung
+  'https://www.googleapis.com/auth/drive.metadata.readonly',// đọc metadata (tên, owner…)
+  'https://www.googleapis.com/auth/drive',
+
+  // Calendar (tạo/sửa/xoá/xem sự kiện, đủ cho Meet link)
   'https://www.googleapis.com/auth/calendar.events',
 ];
+
 
 @Injectable()
 export class AuthService {

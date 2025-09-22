@@ -1,0 +1,936 @@
+{
+  "name": "Super Agent – Gmail/Calendar/Drive (Full Features)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "super-agent",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "1a8bafbe-497f-4782-a5ec-72f25e517bcd",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        -560,
+        760
+      ],
+      "webhookId": "super-agent",
+      "options": {}
+    },
+    {
+      "parameters": {
+        "url": "=http:///host.docker.internal:3001/tokens/{{ $json.body.userId }}",
+        "options": {},
+        "headerParametersUi": {
+          "parameter": [
+            {
+              "name": "x-api-key",
+              "value": "YOUR_INTERNAL_API_KEY"
+            }
+          ]
+        }
+      },
+      "name": "Get Token",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        -384,
+        616
+      ],
+      "id": "8b2767e1-fe6c-4f97-82b4-600e0d4c0629"
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(i => ({ json: { ...i.json, access_token: $node['Get Token'].json.accessToken, email: $node['Get Token'].json.email } }));"
+      },
+      "name": "Attach Token",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -224,
+        760
+      ],
+      "id": "047eb616-10c9-4ad8-8fbc-054d52a69466"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst userMsg = $item(0).$node[\"Webhook\"].json.body?.message ?? \"\";\nconst extra    = $item(0).$node[\"Webhook\"].json.body?.params  ?? {};\nconst SCHEMA = `\nBạn là \"Super Router\". TRẢ VỀ DUY NHẤT JSON HỢP LỆ, KHÔNG GIẢI THÍCH.\nSchema:\n{\n  \"action\": one of [\n    \"read_emails\",\"send_email\",\"create_draft\",\"reply_email\",\"get_labels\",\"label_email\",\"mark_unread\",\n    \"calendar_create\",\"calendar_create_with_attendees\",\"calendar_get\",\"calendar_update\",\"calendar_delete\",\n    \"drive_search\",\"drive_rename\",\"drive_share_email\",\"drive_share_anyone\"\n  ],\n  \"params\": object\n}\n\nÝ nghĩa & params (tối thiểu):\n- read_emails: { q?: string, from?: string, after?: string(YYYY/MM/DD), unread?: boolean, max?: number(1-50) }\n- send_email: { to: string, subject: string, html?: string, text?: string, cc?: string, bcc?: string }\n- create_draft: { to: string, subject: string, html?: string, text?: string, cc?: string, bcc?: string }\n- reply_email: { messageId: string, html?: string, text?: string, cc?: string, bcc?: string }\n- get_labels: {}\n- label_email: { messageId: string, labelId: string }\n- mark_unread: { messageId: string, unread: boolean }\n\n- calendar_create: { title: string, start: string(ISO), end?: string(ISO), tz?: string, attendees?: string[], location?: string, description?: string }\n- calendar_create_with_attendees: { title: string, start: string(ISO), end?: string(ISO), tz?: string, attendees: string[], location?: string, description?: string }\n- calendar_get: { timeMin?: string(ISO), timeMax?: string(ISO), q?: string }\n- calendar_update: { eventId: string, update: object (Google Calendar events patch) }\n- calendar_delete: { eventId: string }\n\n- drive_search: { query?: string, mime?: string, owner?: string, max?: number(1-50) }\n- drive_rename: { fileId: string, newName: string }\n- drive_share_email: { fileId: string, email: string, role?: \"reader\"|\"commenter\"|\"writer\" }\n- drive_share_anyone: { fileId: string, role?: \"reader\"|\"commenter\"|\"writer\" }\n\nQUY TẮC:\n- Nếu người dùng nói \"đọc mail hôm nay\" → {action:read_emails, after:todAY, max:10}.\n- \"chưa đọc\" → unread=true.\n- \"gửi/nháp email\" → send_email / create_draft (nếu thiếu subject → \"No subject\").\n- \"trả lời email #n\" → reply_email (nếu thiếu messageId → yêu cầu bổ sung).\n- \"gắn nhãn / đánh dấu chưa đọc\" → label_email / mark_unread.\n- \"lên lịch\" → calendar_create; nếu có người tham dự → calendar_create_with_attendees.\n- \"đổi tên/chia sẻ file Drive\" → drive_rename / drive_share_*.\nChỉ output JSON thuần, không thêm chữ nào ngoài JSON.\n`;\nreturn [{ json: { system: SCHEMA, user: userMsg, extra } }];\n"
+      },
+      "name": "Build Router Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -64,
+        616
+      ],
+      "id": "1fa29038-b37a-48c0-842b-c79b002126e0"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{$json.system}}\n\nYêu cầu người dùng:\n{{$json.user}}\n\nNgữ cảnh phụ:\n{{$json.extra}}",
+        "options": {}
+      },
+      "name": "AI Agent (Router)",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "position": [
+        80,
+        760
+      ],
+      "id": "f37fd7c9-8fb1-4669-b506-b17753063156",
+      "notes": "Trả về chuỗi JSON thuần (action/params)"
+    },
+    {
+      "parameters": {
+        "jsCode": "let raw = $json?.output ?? $json?.reply ?? $json ?? '';\nif (typeof raw === 'string') { raw = raw.trim().replace(/^```(json)?/i,'').replace(/```$/,'').trim(); try{raw=JSON.parse(raw);}catch(e){raw={};} }\nconst action = String(raw.action||'read_emails').toLowerCase();\nreturn [{ json: { action, params: raw.params||{} } }];"
+      },
+      "name": "Extract Tool Call",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        248,
+        616
+      ],
+      "id": "b7b5673c-b2d5-408e-bac1-2b91505270f2"
+    },
+    {
+      "parameters": {
+        "dataType": "string",
+        "value1": "={{$json.action}}",
+        "rules": {
+          "rules": [
+            {
+              "value2": "read_emails"
+            },
+            {
+              "value2": "send_email"
+            },
+            {
+              "value2": "create_draft"
+            },
+            {
+              "value2": "reply_email"
+            },
+            {
+              "value2": "get_labels"
+            },
+            {
+              "value2": "label_email"
+            },
+            {
+              "value2": "mark_unread"
+            },
+            {
+              "value2": "calendar_create"
+            },
+            {
+              "value2": "calendar_create_with_attendees"
+            },
+            {
+              "value2": "calendar_get"
+            },
+            {
+              "value2": "calendar_update"
+            },
+            {
+              "value2": "calendar_delete"
+            },
+            {
+              "value2": "drive_search"
+            },
+            {
+              "value2": "drive_rename"
+            },
+            {
+              "value2": "drive_share_email"
+            },
+            {
+              "value2": "drive_share_anyone"
+            }
+          ]
+        }
+      },
+      "name": "Switch(action)",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 2,
+      "position": [
+        416,
+        760
+      ],
+      "id": "7be66f4c-34b5-4c33-b3b0-b1e7b55b7e96"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst p = $json.params || {};\nfunction toDate(s){\n  if(!s) return null;\n  const key = (''+s).toLowerCase();\n  const d = new Date();\n  if(key==='today') return d;\n  if(key==='yesterday'){ d.setDate(d.getDate()-1); return d; }\n  const dt = new Date(s); if(!isNaN(dt)) return dt;\n  return null;\n}\nfunction fmt(d){ const y=d.getFullYear(), m=String(d.getMonth()+1).padStart(2,'0'), day=String(d.getDate()).padStart(2,'0'); return `${y}/${m}/${day}`; }\nlet q = (p.q||'').trim();\nconst after = toDate(p.after||'today'); if(after) q += (q?' ':'') + `after:${fmt(after)}`;\nif(p.from) q += (q?' ':'')+`from:${p.from}`;\nif(p.unread) q += (q?' ':'')+`is:unread`;\nconst max = Math.min(Math.max(Number(p.max||10),1),50);\nreturn [{json:{query:q||`after:${fmt(new Date())}`,max}}];\n"
+      },
+      "name": "Build Gmail Query",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        560,
+        520
+      ],
+      "id": "96260520-a2ea-4ee7-8a38-b192c120bd18"
+    },
+    {
+      "parameters": {
+        "url": "=https://gmail.googleapis.com/gmail/v1/users/me/messages?q={{$json[\"query\"]}}&maxResults={{$json[\"max\"]}}&access_token={{$node['Get Token'].json.accessToken}}",
+        "options": {}
+      },
+      "name": "List Messages",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        760,
+        520
+      ],
+      "id": "09d7af45-788a-415a-872a-21e4374cb6da"
+    },
+    {
+      "parameters": {
+        "jsCode": "const list=$json.messages||[]; return list.map(m=>({json:m}));"
+      },
+      "name": "Expand IDs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        980,
+        520
+      ],
+      "id": "c51975e6-6a77-4776-86d1-409475952ea0"
+    },
+    {
+      "parameters": {
+        "url": "=https://gmail.googleapis.com/gmail/v1/users/me/messages/{{$json[\"id\"]}}?format=full&access_token={{$node['Get Token'].json.accessToken}}",
+        "options": {}
+      },
+      "name": "Get Message (full)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        1200,
+        520
+      ],
+      "id": "2088591c-9f6e-4b06-8bb6-6068e06ab45f"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nfunction h(headers,name){return headers?.find(x=> (x.name||'').toLowerCase()===name)?.value||''}\nfunction dec(s=''){const b=s.replace(/-/g,'+').replace(/_/g,'/');try{return Buffer.from(b,'base64').toString('utf8')}catch{return ''}}\nfunction plain(p){ if(!p) return ''; if(p.mimeType==='text/plain' && p.body?.data) return dec(p.body.data); if(Array.isArray(p.parts)) for(const t of p.parts){const v=plain(t); if(v) return v;} return ''; }\nconst out=[]; for(const it of $input.all()){const m=it.json; const hs=m.payload?.headers||[]; out.push({json:{id:m.id,subject:h(hs,'subject'),from:h(hs,'from'),date:h(hs,'date'),snippet:(m.snippet||'').trim(),bodyText:plain(m.payload).slice(0,4000),link:`https://mail.google.com/mail/u/0/#all/${m.id}`}})}; return out;\n"
+      },
+      "name": "Normalize Emails",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1400,
+        520
+      ],
+      "id": "7ae96aeb-0c0d-4e03-a6c0-c8c6b4646829"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst emails = $input.all().map(i=>i.json);\nfunction score(e){ let s=0; const text = `${e.subject||''} ${e.snippet||''} ${e.bodyText||''}`.toLowerCase(); const kwH=['invoice','payment','urgent','khẩn','deadline']; const kwM=['meeting','họp','calendar']; if(kwH.some(k=>text.includes(k))) s+=8; if(kwM.some(k=>text.includes(k))) s+=4; const dt=Date.parse(e.date||''); if(!Number.isNaN(dt)){const ageH=(Date.now()-dt)/36e5; if(ageH<=24)s+=2; else if(ageH<=72)s+=1;} return s; }\nconst table = emails.map((e,i)=>({idx:i+1,id:e.id,from:e.from,subject:e.subject,date:e.date,score:score(e),link:e.link,preview:(e.snippet||e.bodyText||'').slice(0,140)})).sort((a,b)=>b.score-a.score);\nconst TOP=12; const picked = table.slice(0,TOP).map(r=>{const e=emails.find(x=>x.id===r.id)||{};return [`#${r.idx} (score=${r.score})`,`FROM: ${e.from||''}`,`SUBJECT: ${e.subject||''}`,`DATE: ${e.date||''}`,`SNIPPET: ${e.snippet||''}`,`BODY: ${(e.bodyText||'').slice(0,800)}`,`LINK: ${e.link||''}`,`---`].join('\\n')}); \nlet context = picked.join('\\n'); if(context.length>6000) context=context.slice(0,6000);\nconst question = $item(0).$node[\"Webhook\"].json.body?.message || \"Tóm tắt & đề xuất hành động\";\nreturn [{json:{question, context, table}}];\n"
+      },
+      "name": "Rank & Build Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1600,
+        520
+      ],
+      "id": "98351d7d-c78e-47c1-aade-528a5d03fdf6"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Bạn là **Trợ lý đọc & phân tích email**. Viết **tiếng Việt 100%**, rõ ràng, chính xác, ngắn gọn.\\n\\nCâu hỏi: {{ $json.question }}\\n\\nDữ liệu email (đã chấm điểm & rút gọn):\\n{{ $json.context }}\\n\\nMỤC TIÊU:\\n- Trả lời trực tiếp câu hỏi (đúng số lượng & danh sách).\\n- Lọc theo từ khóa/người gửi/nhãn/thời gian/link khi suy ra từ câu hỏi.\\n- Nếu mơ hồ → hỏi làm rõ và đưa tối đa 5 lựa chọn.\\n\\nYÊU CẦU ĐỊNH DẠNG:\\n1) TL;DR (1–3 câu)\\n2) Việc cần làm ngay (tối đa 5 bullet)\\n3) Inbox hôm nay (bảng gạch đầu dòng 5–10 dòng: #n | From | Subject | Link)\\n4) Gợi ý trả lời (1–3 mẫu câu ngắn)\\n\\nQUY TẮC:\\n- Không bịa nội dung ngoài context. Thiếu dữ liệu → ghi rõ 'không thấy trong email'.\\n- Luôn ngắn gọn, tránh rườm rà.",
+        "options": {}
+      },
+      "name": "Email đọc thư",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "position": [
+        1800,
+        520
+      ],
+      "id": "e08eae61-ff32-4d8f-b3d1-fb979df82f37"
+    },
+    {
+      "parameters": {
+        "jsCode": "const t=$json.output ?? $json.reply ?? ''; return [{json:{reply: typeof t==='string'?t:String(t)}}];"
+      },
+      "name": "Extract Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2000,
+        520
+      ],
+      "id": "dff67142-4390-4f1f-8e94-21047b4801c8"
+    },
+    {
+      "parameters": {
+        "jsCode": "function b64(s){return Buffer.from(s).toString('base64').replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'')} const p=$json.params||{}; const to=p.to, subject=p.subject||'No subject', cc=p.cc, bcc=p.bcc; const html=p.html, text=p.text; let headers=[`To: ${to}`,`Subject: ${subject}`,`MIME-Version: 1.0`]; if(cc) headers.push(`Cc: ${cc}`); if(bcc) headers.push(`Bcc: ${bcc}`); let body; if(html){headers.push('Content-Type: text/html; charset=\"UTF-8\"'); body=html;} else {headers.push('Content-Type: text/plain; charset=\"UTF-8\"'); body=text||'';} const raw=headers.join('\\r\\n')+'\\r\\n\\r\\n'+body; return [{json:{raw:b64(raw)}}];"
+      },
+      "name": "Build MIME",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        760
+      ],
+      "id": "19b9beaa-d58b-4683-8cda-0acb3608dc2a"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://gmail.googleapis.com/gmail/v1/users/me/messages/send?access_token={{$node['Get Token'].json.accessToken}}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"raw\":\"{{$json.raw}}\"}",
+        "options": {}
+      },
+      "name": "Gmail Send",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        1160,
+        760
+      ],
+      "id": "fdf36345-876f-4d6a-a76a-93cceaa15e26"
+    },
+    {
+      "parameters": {
+        "jsCode": "function b64(s){return Buffer.from(s).toString('base64').replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'')} const p=$json.params||{}; const to=p.to, subject=p.subject||'No subject'; const html=p.html, text=p.text; let headers=[`To: ${to}`,`Subject: ${subject}`,`MIME-Version: 1.0`]; let body = html? (headers.push('Content-Type: text/html; charset=\"UTF-8\"'), html) : (headers.push('Content-Type: text/plain; charset=\"UTF-8\"'), text||''); const raw=headers.join('\\r\\n')+'\\r\\n\\r\\n'+body; return [{json:{raw:b64(raw)}}];"
+      },
+      "name": "Build MIME (Draft)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        860
+      ],
+      "id": "c83e4f57-05fc-4088-8486-3f356518f645"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://gmail.googleapis.com/gmail/v1/users/me/drafts?access_token={{$node['Get Token'].json.accessToken}}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"message\": {\"raw\": \"{{$json.raw}}\"}}",
+        "options": {}
+      },
+      "name": "Gmail Create Draft",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        1160,
+        860
+      ],
+      "id": "e86e81c3-6b22-4a7d-b5e2-73aefd550d7a"
+    },
+    {
+      "parameters": {
+        "jsCode": "function b64(s){return Buffer.from(s).toString('base64').replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'')} const p=$json.params||{}; const subject=''; const inReply=p.messageId||p.inReplyTo; const html=p.html, text=p.text; let headers=[`MIME-Version: 1.0`]; if(inReply){headers.push(`In-Reply-To: ${inReply}`); headers.push(`References: ${inReply}`);} let body = html? (headers.push('Content-Type: text/html; charset=\"UTF-8\"'), html) : (headers.push('Content-Type: text/plain; charset=\"UTF-8\"'), text||''); const raw=headers.join('\\r\\n')+'\\r\\n\\r\\n'+body; return [{json:{raw:b64(raw)}}];"
+      },
+      "name": "Build MIME (Reply)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        960
+      ],
+      "id": "d852c2d3-e18a-43d5-96b2-abe9aae1504e"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://gmail.googleapis.com/gmail/v1/users/me/messages/send?access_token={{$node['Get Token'].json.accessToken}}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"raw\":\"{{$json.raw}}\"}",
+        "options": {}
+      },
+      "name": "Gmail Send (Reply)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        1160,
+        960
+      ],
+      "id": "c4d77c4a-f9d8-45d3-975b-d3e0aae683bb"
+    },
+    {
+      "parameters": {
+        "url": "=https://gmail.googleapis.com/gmail/v1/users/me/labels?access_token={{$node['Get Token'].json.accessToken}}",
+        "options": {}
+      },
+      "name": "Get Labels",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        600,
+        820
+      ],
+      "id": "ffe8d033-efe4-4b20-9ad8-056b79af74c9"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://gmail.googleapis.com/gmail/v1/users/me/messages/{{$json.params.messageId}}/modify?access_token={{$node['Get Token'].json.accessToken}}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"addLabelIds\":[\"{{$json.params.labelId}}\"]}",
+        "options": {}
+      },
+      "name": "Label Email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        600,
+        900
+      ],
+      "id": "f9df4d5d-1ffe-4f2d-a43f-11a5c46e3355"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://gmail.googleapis.com/gmail/v1/users/me/messages/{{$json.params.messageId}}/modify?access_token={{$node['Get Token'].json.accessToken}}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.params.unread ? '{\"addLabelIds\":[\"UNREAD\"]}' : '{\"removeLabelIds\":[\"UNREAD\"]}' }}",
+        "options": {}
+      },
+      "name": "Mark Unread",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        600,
+        980
+      ],
+      "id": "4f6ebb3a-4be2-46c5-b02a-b99a5b697c0d"
+    },
+    {
+      "parameters": {
+        "jsCode": "const p=$json.params||{}; const tz=p.tz||'Asia/Ho_Chi_Minh'; function endFromStart(s){const d=new Date(s); if(isNaN(d)) return null; d.setHours(d.getHours()+1); return d.toISOString(); } const event={summary:p.title||'New Event', start:{dateTime:p.start, timeZone:tz}, end:{dateTime:(p.end||endFromStart(p.start)), timeZone:tz}}; if(p.location) event.location=p.location; if(p.description) event.description=p.description; if(Array.isArray(p.attendees)&&p.attendees.length){event.attendees=p.attendees.map(e=>({email:e}))} return [{json:{event}}];"
+      },
+      "name": "Build Event JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        600,
+        1060
+      ],
+      "id": "9755fd27-ab3d-4c07-954a-3b3562b71869"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://www.googleapis.com/calendar/v3/calendars/primary/events?access_token={{$node['Get Token'].json.accessToken}}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{$json.event}}",
+        "options": {}
+      },
+      "name": "Calendar Insert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        820,
+        1060
+      ],
+      "id": "7ee89ce1-cd5b-4fe3-bac9-1a835bf0f701"
+    },
+    {
+      "parameters": {
+        "url": "=https://www.googleapis.com/calendar/v3/calendars/primary/events?timeMin={{$json.params.timeMin||new Date().toISOString()}}&timeMax={{$json.params.timeMax||''}}&q={{$json.params.q||''}}&singleEvents=true&orderBy=startTime&access_token={{$node['Get Token'].json.accessToken}}",
+        "options": {}
+      },
+      "name": "Get Events",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        600,
+        1140
+      ],
+      "id": "0809be17-a527-4de7-ab28-57150e370763"
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://www.googleapis.com/calendar/v3/calendars/primary/events/{{$json.params.eventId}}?access_token={{$node['Get Token'].json.accessToken}}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{$json.params.update}}",
+        "options": {}
+      },
+      "name": "Update Event",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        600,
+        1220
+      ],
+      "id": "1a125f58-440d-4d0a-9716-06040afd696b"
+    },
+    {
+      "parameters": {
+        "method": "DELETE",
+        "url": "=https://www.googleapis.com/calendar/v3/calendars/primary/events/{{$json.params.eventId}}?access_token={{$node['Get Token'].json.accessToken}}",
+        "options": {}
+      },
+      "name": "Delete Event",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        600,
+        1300
+      ],
+      "id": "ff82de29-80ba-486f-82c7-1278e352cec5"
+    },
+    {
+      "parameters": {
+        "url": "=https://www.googleapis.com/drive/v3/files?q={{$json.params.mime ? \"mimeType='\" + $json.params.mime + \"' and fullText contains '\" + ($json.params.query || \"\") + \"'\" : \"fullText contains '\" + ($json.params.query || \"\") + \"'\"}}&fields=files(id,name,mimeType,modifiedTime,owners(emailAddress))&pageSize={{$json.params.max||10}}&access_token={{$node['Get Token'].json.accessToken}}",
+        "options": {}
+      },
+      "name": "Drive Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        600,
+        1380
+      ],
+      "id": "f41a4ce8-cde5-4c0b-870f-ea44121138de"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://www.googleapis.com/drive/v3/files/{{$json.params.fileId}}?access_token={{$node['Get Token'].json.accessToken}}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"name\":\"{{$json.params.newName}}\"}",
+        "options": {}
+      },
+      "name": "Drive Rename",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        600,
+        1460
+      ],
+      "id": "babab25e-ad83-42ca-b9e6-a209629576ac"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://www.googleapis.com/drive/v3/files/{{$json.params.fileId}}/permissions?sendNotificationEmail=false&access_token={{$node['Get Token'].json.accessToken}}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"role\":\"{{$json.params.role||'reader'}}\",\"type\":\"user\",\"emailAddress\":\"{{$json.params.email}}\"}",
+        "options": {}
+      },
+      "name": "Drive Share with Email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        600,
+        1540
+      ],
+      "id": "11061b01-2cd5-4b4b-99c7-de6e3b093bcf"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://www.googleapis.com/drive/v3/files/{{$json.params.fileId}}/permissions?access_token={{$node['Get Token'].json.accessToken}}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"role\":\"{{$json.params.role||'reader'}}\",\"type\":\"anyone\"}",
+        "options": {}
+      },
+      "name": "Drive Share Anyone",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        600,
+        1620
+      ],
+      "id": "8899f5ca-20c8-4496-b9b0-92ba43f16a77"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        1400,
+        760
+      ],
+      "id": "d39a3861-2efc-4764-a5c9-3747aa1676f5"
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        {
+          "node": "Get Token",
+          "type": "main"
+        }
+      ]
+    },
+    "Get Token": {
+      "main": [
+        {
+          "node": "Attach Token",
+          "type": "main"
+        }
+      ]
+    },
+    "Attach Token": {
+      "main": [
+        {
+          "node": "Build Router Prompt",
+          "type": "main"
+        }
+      ]
+    },
+    "Build Router Prompt": {
+      "main": [
+        {
+          "node": "AI Agent (Router)",
+          "type": "main"
+        }
+      ]
+    },
+    "AI Agent (Router)": {
+      "main": [
+        {
+          "node": "Extract Tool Call",
+          "type": "main"
+        }
+      ]
+    },
+    "Extract Tool Call": {
+      "main": [
+        {
+          "node": "Switch(action)",
+          "type": "main"
+        }
+      ]
+    },
+    "Switch(action)": {
+      "read_emails": [
+        {
+          "node": "Build Gmail Query",
+          "type": "main"
+        }
+      ],
+      "send_email": [
+        {
+          "node": "Build MIME",
+          "type": "main"
+        }
+      ],
+      "create_draft": [
+        {
+          "node": "Build MIME (Draft)",
+          "type": "main"
+        }
+      ],
+      "reply_email": [
+        {
+          "node": "Build MIME (Reply)",
+          "type": "main"
+        }
+      ],
+      "get_labels": [
+        {
+          "node": "Get Labels",
+          "type": "main"
+        }
+      ],
+      "label_email": [
+        {
+          "node": "Label Email",
+          "type": "main"
+        }
+      ],
+      "mark_unread": [
+        {
+          "node": "Mark Unread",
+          "type": "main"
+        }
+      ],
+      "calendar_create": [
+        {
+          "node": "Build Event JSON",
+          "type": "main"
+        }
+      ],
+      "calendar_create_with_attendees": [
+        {
+          "node": "Build Event JSON",
+          "type": "main"
+        }
+      ],
+      "calendar_get": [
+        {
+          "node": "Get Events",
+          "type": "main"
+        }
+      ],
+      "calendar_update": [
+        {
+          "node": "Update Event",
+          "type": "main"
+        }
+      ],
+      "calendar_delete": [
+        {
+          "node": "Delete Event",
+          "type": "main"
+        }
+      ],
+      "drive_search": [
+        {
+          "node": "Drive Search",
+          "type": "main"
+        }
+      ],
+      "drive_rename": [
+        {
+          "node": "Drive Rename",
+          "type": "main"
+        }
+      ],
+      "drive_share_email": [
+        {
+          "node": "Drive Share with Email",
+          "type": "main"
+        }
+      ],
+      "drive_share_anyone": [
+        {
+          "node": "Drive Share Anyone",
+          "type": "main"
+        }
+      ]
+    },
+    "Build Gmail Query": {
+      "main": [
+        {
+          "node": "List Messages",
+          "type": "main"
+        }
+      ]
+    },
+    "List Messages": {
+      "main": [
+        {
+          "node": "Expand IDs",
+          "type": "main"
+        }
+      ]
+    },
+    "Expand IDs": {
+      "main": [
+        {
+          "node": "Get Message (full)",
+          "type": "main"
+        }
+      ]
+    },
+    "Get Message (full)": {
+      "main": [
+        {
+          "node": "Normalize Emails",
+          "type": "main"
+        }
+      ]
+    },
+    "Normalize Emails": {
+      "main": [
+        {
+          "node": "Rank & Build Context",
+          "type": "main"
+        }
+      ]
+    },
+    "Rank & Build Context": {
+      "main": [
+        {
+          "node": "Email đọc thư",
+          "type": "main"
+        }
+      ]
+    },
+    "Email đọc thư": {
+      "main": [
+        {
+          "node": "Extract Reply",
+          "type": "main"
+        }
+      ]
+    },
+    "Build MIME": {
+      "main": [
+        {
+          "node": "Gmail Send",
+          "type": "main"
+        }
+      ]
+    },
+    "Build MIME (Draft)": {
+      "main": [
+        {
+          "node": "Gmail Create Draft",
+          "type": "main"
+        }
+      ]
+    },
+    "Build MIME (Reply)": {
+      "main": [
+        {
+          "node": "Gmail Send (Reply)",
+          "type": "main"
+        }
+      ]
+    },
+    "Build Event JSON": {
+      "main": [
+        {
+          "node": "Calendar Insert",
+          "type": "main"
+        }
+      ]
+    },
+    "Extract Reply": {
+      "main": [
+        {
+          "node": "Respond",
+          "type": "main"
+        },
+        {
+          "node": "Respond",
+          "type": "main"
+        }
+      ]
+    },
+    "Gmail Send": {
+      "main": [
+        {
+          "node": "Respond",
+          "type": "main"
+        }
+      ]
+    },
+    "Gmail Create Draft": {
+      "main": [
+        {
+          "node": "Respond",
+          "type": "main"
+        }
+      ]
+    },
+    "Gmail Send (Reply)": {
+      "main": [
+        {
+          "node": "Respond",
+          "type": "main"
+        }
+      ]
+    },
+    "Get Labels": {
+      "main": [
+        {
+          "node": "Respond",
+          "type": "main"
+        }
+      ]
+    },
+    "Label Email": {
+      "main": [
+        {
+          "node": "Respond",
+          "type": "main"
+        }
+      ]
+    },
+    "Mark Unread": {
+      "main": [
+        {
+          "node": "Respond",
+          "type": "main"
+        }
+      ]
+    },
+    "Calendar Insert": {
+      "main": [
+        {
+          "node": "Respond",
+          "type": "main"
+        }
+      ]
+    },
+    "Get Events": {
+      "main": [
+        {
+          "node": "Respond",
+          "type": "main"
+        }
+      ]
+    },
+    "Update Event": {
+      "main": [
+        {
+          "node": "Respond",
+          "type": "main"
+        }
+      ]
+    },
+    "Delete Event": {
+      "main": [
+        {
+          "node": "Respond",
+          "type": "main"
+        }
+      ]
+    },
+    "Drive Search": {
+      "main": [
+        {
+          "node": "Respond",
+          "type": "main"
+        }
+      ]
+    },
+    "Drive Rename": {
+      "main": [
+        {
+          "node": "Respond",
+          "type": "main"
+        }
+      ]
+    },
+    "Drive Share with Email": {
+      "main": [
+        {
+          "node": "Respond",
+          "type": "main"
+        }
+      ]
+    },
+    "Drive Share Anyone": {
+      "main": [
+        {
+          "node": "Respond",
+          "type": "main"
+        }
+      ]
+    }
+  }
+}

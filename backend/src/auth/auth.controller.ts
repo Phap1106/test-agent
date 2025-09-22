@@ -1,3 +1,4 @@
+//src/auth/auth.controlloer.ts
 import { Controller, Get, Post, Query, Res, Body } from '@nestjs/common';
 import type { Response } from 'express';
 import { AuthService } from './auth.service';

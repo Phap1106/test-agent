@@ -1,14 +1,48 @@
+
+
+
 "use client";
 
 import { useEffect, useState } from "react";
 
 const BACKEND = process.env.NEXT_PUBLIC_BACKEND || "http://localhost:3001";
 
+// Tạo user-<random> ngắn, tránh đụng nhau
+function genUserId() {
+  // Ưu tiên crypto nếu có
+  if (typeof crypto !== "undefined" && "getRandomValues" in crypto) {
+    const arr = new Uint32Array(2);
+    crypto.getRandomValues(arr);
+    const a = arr[0].toString(36).slice(0, 4);
+    const b = arr[1].toString(36).slice(0, 4);
+    return `user-${a}${b}`;
+  }
+  // Fallback
+  return `user-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export default function Home() {
-  const [userId, setUserId] = useState("user-1");
+  const [userId, setUserId] = useState<string>(""); // bỏ mặc định "user-1"
   const [connected, setConnected] = useState(false);
   const [messages, setMessages] = useState<{ from: "me" | "agent"; text: string }[]>([]);
   const [input, setInput] = useState("");
+
+  // Khởi tạo userId theo tab:
+  // 1) ?uid= trên URL (ưu tiên)
+  // 2) sessionStorage (cùng tab)
+  // 3) sinh ngẫu nhiên mới
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const uidFromQuery = url.searchParams.get("uid");
+    const KEY = "demo_user_id";
+
+    let uid = uidFromQuery || sessionStorage.getItem(KEY);
+    if (!uid) {
+      uid = genUserId();
+      sessionStorage.setItem(KEY, uid);
+    }
+    setUserId(uid);
+  }, []);
 
   useEffect(() => {
     const handler = (e: MessageEvent) => {
@@ -22,13 +56,14 @@ export default function Home() {
   }, []);
 
   const connect = async () => {
+    if (!userId) return;
     const res = await fetch(`${BACKEND}/auth/google/url?userId=${encodeURIComponent(userId)}`);
     const data = await res.json();
     window.open(data.url, "popup", "width=600,height=700");
   };
 
   const sendMessage = async () => {
-    if (!input.trim()) return;
+    if (!input.trim() || !userId) return;
     const text = input.trim();
     setMessages((m) => [...m, { from: "me", text }]);
     setInput("");
@@ -43,13 +78,24 @@ export default function Home() {
     setMessages((m) => [...m, { from: "agent", text: reply }]);
   };
 
+  // Đổi nhanh sang user ngẫu nhiên mới (mỗi tab riêng)
+  const newRandomUser = () => {
+    const KEY = "demo_user_id";
+    const uid = genUserId();
+    sessionStorage.setItem(KEY, uid);
+    setUserId(uid);
+    setConnected(false);
+    setMessages((m) => [...m, { from: "agent", text: `Switched to ${uid}` }]);
+  };
+
   return (
     <div style={{ maxWidth: 700, margin: "40px auto", fontFamily: "Inter, system-ui, sans-serif" }}>
       <h1>Email Agent Chat</h1>
 
-      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         <label>UserId:</label>
         <input value={userId} onChange={(e) => setUserId(e.target.value)} />
+        <button onClick={newRandomUser} title="Generate a new random user id">New random</button>
         <button onClick={connect}>Connect Google</button>
         <span style={{ color: connected ? "green" : "tomato" }}>
           {connected ? "Connected" : "Not connected"}
@@ -81,7 +127,7 @@ export default function Home() {
           placeholder="Hỏi agent (vd: đọc thư hôm nay)"
           style={{ flex: 1 }}
         />
-        <button onClick={sendMessage}>Send</button>
+        <button onClick={sendMessage} disabled={!userId}>Send</button>
       </div>
     </div>
   );
